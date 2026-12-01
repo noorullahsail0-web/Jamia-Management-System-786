@@ -44,284 +44,327 @@ export async function compressImage(file: File, maxWidth = 400, maxHeight = 400,
 
 export function sanitizeHtml2Canvas(clonedDoc: Document) {
   try {
-    // Common colors to use as fallbacks for Tailwind emerald palette
-    const EMERALD = {
-      50: '#ecfdf5',
-      100: '#d1fae5',
-      200: '#a7f3d0',
-      300: '#6ee7b7',
-      400: '#34d399',
-      500: '#10b981',
-      600: '#059669',
-      700: '#047857',
-      800: '#065f46',
-      900: '#064e3b',
-      950: '#022c22',
+    const PALETTES: Record<string, Record<number, string>> = {
+      emerald: {
+        50: '#ecfdf5', 100: '#d1fae5', 200: '#a7f3d0', 300: '#6ee7b7',
+        400: '#34d399', 500: '#10b981', 600: '#059669', 700: '#047857',
+        800: '#065f46', 900: '#064e3b', 950: '#022c22',
+      },
+      green: {
+        50: '#f0fdf4', 100: '#dcfce7', 200: '#bbf7d0', 300: '#86efac',
+        400: '#4ade80', 500: '#22c55e', 600: '#16a34a', 700: '#15803d',
+        800: '#166534', 900: '#14532d', 950: '#052e16',
+      },
+      teal: {
+        50: '#f0fdfa', 100: '#ccfbf1', 200: '#99f6e4', 300: '#5eead4',
+        400: '#2dd4bf', 500: '#14b8a6', 600: '#0d9488', 700: '#0f766e',
+        800: '#115e59', 900: '#134e4a', 950: '#042f2e',
+      },
+      gray: {
+        50: '#f9fafb', 100: '#f3f4f6', 200: '#e5e7eb', 300: '#d1d5db',
+        400: '#9ca3af', 500: '#6b7280', 600: '#4b5563', 700: '#374151',
+        800: '#1f2937', 900: '#111827', 950: '#030712',
+      },
+      neutral: {
+        50: '#fafafa', 100: '#f5f5f5', 200: '#e5e5e5', 300: '#d4d4d4',
+        400: '#a3a3a3', 500: '#737373', 600: '#525252', 700: '#404040',
+        800: '#262626', 900: '#171717', 950: '#0a0a0a',
+      },
+      slate: {
+        50: '#f8fafc', 100: '#f1f5f9', 200: '#e2e8f0', 300: '#cbd5e1',
+        400: '#94a3b8', 500: '#64748b', 600: '#475569', 700: '#334155',
+        800: '#1e293b', 900: '#0f172a', 950: '#020617',
+      },
+      zinc: {
+        50: '#fafafa', 100: '#f4f4f5', 200: '#e4e4e7', 300: '#d4d4d8',
+        400: '#a1a1aa', 500: '#71717a', 600: '#52525b', 700: '#3f3f46',
+        800: '#27272a', 900: '#18181b', 950: '#09090b',
+      },
+      amber: {
+        50: '#fffbeb', 100: '#fef3c7', 200: '#fde68a', 300: '#fcd34d',
+        400: '#fbbf24', 500: '#f59e0b', 600: '#d97706', 700: '#b45309',
+        800: '#92400e', 900: '#78350f', 950: '#451a03',
+      },
+      yellow: {
+        50: '#fefce8', 100: '#fef9c3', 200: '#fef08a', 300: '#fde047',
+        400: '#facc15', 500: '#eab308', 600: '#ca8a04', 700: '#a16207',
+        800: '#854d0e', 900: '#713f12', 950: '#422006',
+      },
+      orange: {
+        50: '#fff7ed', 100: '#ffedd5', 200: '#fed7aa', 300: '#fdba74',
+        400: '#fb923c', 500: '#f97316', 600: '#ea580c', 700: '#c2410c',
+        800: '#9a3412', 900: '#7c2d12', 950: '#431407',
+      },
+      red: {
+        50: '#fef2f2', 100: '#fee2e2', 200: '#fecaca', 300: '#fca5a5',
+        400: '#f87171', 500: '#ef4444', 600: '#dc2626', 700: '#b91c1c',
+        800: '#991b1b', 900: '#7f1d1d', 950: '#450a0a',
+      },
+      sky: {
+        50: '#f0f9ff', 100: '#e0f2fe', 200: '#bae6fd', 300: '#7dd3fc',
+        400: '#38bdf8', 500: '#0ea5e9', 600: '#0284c7', 700: '#0369a1',
+        800: '#075985', 900: '#0c4a6e', 950: '#082f49',
+      },
+      blue: {
+        50: '#eff6ff', 100: '#dbeafe', 200: '#bfdbfe', 300: '#93c5fd',
+        400: '#60a5fa', 500: '#3b82f6', 600: '#2563eb', 700: '#1d4ed8',
+        800: '#1e40af', 900: '#1e3a8a', 950: '#172554',
+      },
+      indigo: {
+        50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc',
+        400: '#818cf8', 500: '#6366f1', 600: '#4f46e5', 700: '#4338ca',
+        800: '#3730a3', 900: '#312e81', 950: '#1e1b4b',
+      },
     };
 
-    const GRAY = {
-      50: '#fafafa',
-      100: '#f5f5f5',
-      200: '#e5e5e5',
-      300: '#d4d4d4',
-      400: '#a3a3a3',
-      500: '#737373',
-      600: '#525252',
-      700: '#404040',
-      800: '#262626',
-      900: '#171717',
-      950: '#0a0a0a',
-    };
+    const UNSUPPORTED_FN_TRIGGER = /(?:oklch|oklab|lch|hwb|light-dark|color-mix|relative-color)\s*\(|(?:^|[\s:,/(])color\s*\(/i;
+    const UNSUPPORTED_FN_NAMES = new Set([
+      'oklch',
+      'oklab',
+      'lch',
+      'hwb',
+      'light-dark',
+      'color-mix',
+      'relative-color',
+      'color',
+    ]);
 
-    const AMBER = {
-      50: '#fffbeb',
-      100: '#fef3c7',
-      200: '#fde68a',
-      300: '#fcd34d',
-      400: '#fbbf24',
-      500: '#f59e0b',
-      600: '#d97706',
-      700: '#b45309',
-      800: '#92400e',
-      900: '#78350f',
-      950: '#451a03',
-    };
+    // Canvas-based exact CSS color -> rgb()/rgba() converter
+    const colorCache = new Map<string, string>();
+    const tmpCanvas = document.createElement('canvas');
+    tmpCanvas.width = 1;
+    tmpCanvas.height = 1;
+    const tmpCtx = tmpCanvas.getContext('2d', { willReadFrequently: true });
 
-    const RED = {
-      50: '#fef2f2',
-      100: '#fee2e2',
-      200: '#fecaca',
-      300: '#fca5a5',
-      400: '#f87171',
-      500: '#ef4444',
-      600: '#dc2626',
-      700: '#b91c1c',
-      800: '#991b1b',
-      900: '#7f1d1d',
-      950: '#450a0a',
-    };
+    const toSafeRgb = (cssColor: string, fallback = 'rgba(0, 0, 0, 0)'): string => {
+      const key = cssColor.trim();
+      const cached = colorCache.get(key);
+      if (cached !== undefined) return cached;
 
-    const SKY = {
-      50: '#f0f9ff',
-      100: '#e0f2fe',
-      200: '#bae6fd',
-      300: '#7dd3fc',
-      400: '#38bdf8',
-      500: '#0ea5e9',
-      600: '#0284c7',
-      700: '#0369a1',
-      800: '#075985',
-      900: '#0c4a6e',
-      950: '#082f49',
-    };
-
-    const TEAL = {
-      50: '#f0fdfa',
-      100: '#ccfbf1',
-      200: '#99f6e4',
-      300: '#5eead4',
-      400: '#2dd4bf',
-      500: '#14b8a6',
-      600: '#0d9488',
-      700: '#0f766e',
-      800: '#115e59',
-      900: '#134e4a',
-      950: '#042f2e',
-    };
-
-    const colorFunctions = ['oklch', 'oklab', 'lch', 'hwb', 'light-dark', 'color-mix', 'relative-color'];
-    const regexValue = colorFunctions.join('|');
-    // Fast, non-backtracking RegExp to replace any color function calls safely
-    const colorRegex = /(?:oklch|oklab|lch|hwb|light-dark|color-mix|relative-color)\s*\([^)]*\)/gi;
-
-    const processCssText = (cssText: string) => {
-      if (!cssText) return cssText;
-      
-      // 1. Substitute variables with their proper color palette values FIRST
-      let newCss = cssText.replace(/--[\w-]+\s*:\s*[^;}]*?(?:oklch|oklab|lch|hwb|light-dark|color-mix|relative-color)[^;}]*?(?:;|}|\n|$)/gi, (match) => {
-        const parts = match.split(':');
-        const varName = parts[0].trim();
-        const lowerVar = varName.toLowerCase();
-        
-        let palette = EMERALD;
-        if (lowerVar.includes('gray') || lowerVar.includes('neutral') || lowerVar.includes('slate') || lowerVar.includes('zinc')) {
-          palette = GRAY;
-        } else if (lowerVar.includes('amber') || lowerVar.includes('yellow')) {
-          palette = AMBER;
-        } else if (lowerVar.includes('red')) {
-          palette = RED;
-        } else if (lowerVar.includes('sky') || lowerVar.includes('blue')) {
-          palette = SKY;
-        } else if (lowerVar.includes('teal')) {
-          palette = TEAL;
+      let result = fallback;
+      if (tmpCtx && key && !key.includes('var(')) {
+        try {
+          tmpCtx.clearRect(0, 0, 1, 1);
+          tmpCtx.fillStyle = '#010203';
+          tmpCtx.fillStyle = key;
+          const normalized = tmpCtx.fillStyle;
+          if (normalized !== '#010203') {
+            if (typeof normalized === 'string' && (normalized.startsWith('#') || normalized.startsWith('rgb'))) {
+              result = normalized;
+            } else {
+              tmpCtx.fillRect(0, 0, 1, 1);
+              const [r, g, b, a] = tmpCtx.getImageData(0, 0, 1, 1).data;
+              if (a === 0) {
+                result = 'rgba(0, 0, 0, 0)';
+              } else if (a === 255) {
+                result = `rgb(${r}, ${g}, ${b})`;
+              } else {
+                result = `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
+              }
+            }
+          }
+        } catch {
+          result = fallback;
         }
-        
-        let replacement = palette[600];
-        if (lowerVar.includes('-50')) replacement = palette[50];
-        else if (lowerVar.includes('-100')) replacement = palette[100];
-        else if (lowerVar.includes('-200')) replacement = palette[200];
-        else if (lowerVar.includes('-300')) replacement = palette[300];
-        else if (lowerVar.includes('-400')) replacement = palette[400];
-        else if (lowerVar.includes('-500')) replacement = palette[500];
-        else if (lowerVar.includes('-600')) replacement = palette[600];
-        else if (lowerVar.includes('-700')) replacement = palette[700];
-        else if (lowerVar.includes('-800')) replacement = palette[800];
-        else if (lowerVar.includes('-900')) replacement = palette[900];
-        else if (lowerVar.includes('-950')) replacement = palette[950];
-        else if (lowerVar.includes('white')) replacement = '#ffffff';
-        else if (lowerVar.includes('black')) replacement = '#000000';
-        
-        const terminator = match.match(/[;}]\s*$/)?.[0] || '';
-        return `${varName}: ${replacement} !important${terminator}`;
+      }
+
+      colorCache.set(key, result);
+      return result;
+    };
+
+    const hexToRgba = (hex: string, alpha: number): string => {
+      const clean = hex.replace('#', '');
+      if (clean.length === 6) {
+        const r = parseInt(clean.slice(0, 2), 16);
+        const g = parseInt(clean.slice(2, 4), 16);
+        const b = parseInt(clean.slice(4, 6), 16);
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+      }
+      return `rgba(0, 0, 0, ${alpha})`;
+    };
+
+    const resolveVarColorFallback = (varName: string): string => {
+      const lower = varName.toLowerCase();
+      if (lower.includes('white')) return '#ffffff';
+      if (lower.includes('black')) return '#000000';
+      let palette = PALETTES.emerald;
+      for (const name of Object.keys(PALETTES)) {
+        if (lower.includes(`-${name}-`) || lower.endsWith(`-${name}`)) {
+          palette = PALETTES[name];
+          break;
+        }
+      }
+      const shadeMatch = lower.match(/-(50|100|200|300|400|500|600|700|800|900|950)\b/);
+      if (shadeMatch) {
+        const shade = Number(shadeMatch[1]);
+        if (palette[shade]) return palette[shade];
+      }
+      return palette[600];
+    };
+
+    // Balanced-parenthesis replacement for nested calls like color-mix(in oklab, oklch(...) 50%, transparent)
+    const scrubUnsupportedCalls = (
+      input: string,
+      resolver: (fnName: string, fullCall: string) => string
+    ): string => {
+      if (!input || !UNSUPPORTED_FN_TRIGGER.test(input)) return input;
+
+      let out = '';
+      let i = 0;
+      const lowerInput = input.toLowerCase();
+
+      while (i < input.length) {
+        let matchedName: string | null = null;
+        let openParenIdx = -1;
+
+        for (const fnName of UNSUPPORTED_FN_NAMES) {
+          if (lowerInput.startsWith(fnName, i)) {
+            const prevChar = i === 0 ? '' : input[i - 1];
+            if (prevChar && /[a-zA-Z0-9_-]/.test(prevChar)) {
+              continue;
+            }
+            let j = i + fnName.length;
+            while (j < input.length && /\s/.test(input[j])) j++;
+            if (input[j] === '(') {
+              matchedName = fnName;
+              openParenIdx = j;
+              break;
+            }
+          }
+        }
+
+        if (matchedName && openParenIdx !== -1) {
+          let depth = 0;
+          let k = openParenIdx;
+          while (k < input.length) {
+            if (input[k] === '(') depth++;
+            else if (input[k] === ')') {
+              depth--;
+              if (depth === 0) break;
+            }
+            k++;
+          }
+
+          if (depth === 0) {
+            const fullCall = input.slice(i, k + 1);
+            out += resolver(matchedName, fullCall);
+            i = k + 1;
+            continue;
+          }
+        }
+
+        out += input[i];
+        i++;
+      }
+
+      return out;
+    };
+
+    const resolvedVars = new Map<string, string>();
+
+    const processCssText = (cssText: string): string => {
+      if (!cssText || !UNSUPPORTED_FN_TRIGGER.test(cssText)) return cssText;
+
+      // 1. Replace color-mix(in ..., var(--color-...) X%, transparent) with true rgba()
+      let newCss = cssText.replace(
+        /color-mix\s*\(\s*in\s+[\w-]+\s*,\s*var\(\s*(--[\w-]+)\s*\)\s+(\d+(?:\.\d+)?)%\s*,\s*transparent\s*\)/gi,
+        (_m, varName: string, pct: string) => {
+          const alpha = Math.max(0, Math.min(1, parseFloat(pct) / 100));
+          const baseColor = resolvedVars.get(varName) || resolveVarColorFallback(varName);
+          if (baseColor.startsWith('#')) return hexToRgba(baseColor, alpha);
+          const rgbMatch = baseColor.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+          if (rgbMatch) return `rgba(${rgbMatch[1]}, ${rgbMatch[2]}, ${rgbMatch[3]}, ${alpha})`;
+          return `rgba(0, 0, 0, ${alpha})`;
+        }
+      );
+
+      // 2. Replace color-mix(in ..., currentcolor X%, transparent)
+      newCss = newCss.replace(
+        /color-mix\s*\(\s*in\s+[\w-]+\s*,\s*currentcolor\s+(\d+(?:\.\d+)?)%\s*,\s*transparent\s*\)/gi,
+        (_m, pct: string) => {
+          const alpha = Math.max(0, Math.min(1, parseFloat(pct) / 100));
+          return `rgba(0, 0, 0, ${alpha})`;
+        }
+      );
+
+      // 3. Replace all remaining unsupported color functions (respecting balanced parens)
+      newCss = scrubUnsupportedCalls(newCss, (fnName, fullCall) => {
+        if (fnName === 'color-mix' && fullCall.includes('transparent')) {
+          return 'rgba(0, 0, 0, 0.15)';
+        }
+        return toSafeRgb(fullCall, 'rgba(0, 0, 0, 0)');
       });
 
-      // 2. Convert color-mix opacity patterns to standard rgb/rgba to ensure support
-      newCss = newCss.replace(/color-mix\s*\(\s*in\s+srgb\s*,\s*var\(--color-black\)\s+(\d+(?:\.\d+)?)%\s*,\s*transparent\s*\)/gi, (m, p) => {
-        const alpha = parseFloat(p) / 100;
-        return `rgba(0,0,0,${alpha})`;
-      });
-      newCss = newCss.replace(/color-mix\s*\(\s*in\s+srgb\s*,\s*var\(--color-white\)\s+(\d+(?:\.\d+)?)%\s*,\s*transparent\s*\)/gi, (m, p) => {
-        const alpha = parseFloat(p) / 100;
-        return `rgba(255,255,255,${alpha})`;
-      });
-      newCss = newCss.replace(/color-mix\s*\(\s*in\s+srgb\s*,\s*var\(--color-emerald-100\)\s+(\d+(?:\.\d+)?)%\s*,\s*transparent\s*\)/gi, "rgba(209, 250, 229, 0.3)");
-      newCss = newCss.replace(/color-mix\s*\(\s*in\s+srgb\s*,\s*var\(--color-emerald-900\)\s+(\d+(?:\.\d+)?)%\s*,\s*transparent\s*\)/gi, "rgba(6, 78, 59, 0.1)");
-
-      // 3. Last resort: replace any lingering oklch calls with a safe emerald color
-      newCss = newCss.replace(colorRegex, EMERALD[600]);
+      // 4. Record resolved --color-* variables for subsequent passes
+      const varDeclRegex = /(--[\w-]+)\s*:\s*([^;}]+?)\s*(?:;|(?=\}))/g;
+      let varMatch: RegExpExecArray | null;
+      while ((varMatch = varDeclRegex.exec(newCss)) !== null) {
+        const [, varName, val] = varMatch;
+        if (val && !val.includes('var(')) {
+          resolvedVars.set(varName, val.trim());
+        }
+      }
 
       return newCss;
     };
 
-    // 1. Sanitize all <style> tags by literal replacement
-    const styleTags = Array.from(clonedDoc.getElementsByTagName('style'));
-    styleTags.forEach(tag => {
-      try {
-        const cssText = tag.innerHTML;
-        if (cssText && cssText.match(new RegExp(regexValue, 'i'))) {
-          tag.innerHTML = processCssText(cssText);
-        }
-      } catch (styleErr) {
-        console.warn("Failsafe: error sanitizing a style tag:", styleErr);
-      }
-    });
-
-    // 1.1 Process link tags: synchronously fetch same-origin templates & inline them to prevent CORS and sanitize oklch
+    // 1. Inline same-origin <link rel="stylesheet"> tags and remove links to avoid CORS & re-parsing oklch
     const linkTags = Array.from(clonedDoc.getElementsByTagName('link'));
-    linkTags.forEach(link => {
+    linkTags.forEach((link) => {
       try {
         if (link.rel === 'stylesheet' || link.as === 'style') {
           const href = link.getAttribute('href') || '';
           const isAbsolute = href.includes('://') || href.startsWith('//');
           const isSameOrigin = !isAbsolute || href.startsWith(window.location.origin);
-          
-          if (isSameOrigin) {
-            // Synchronously fetch same-origin stylesheet
+
+          if (isSameOrigin && href) {
             const xhr = new XMLHttpRequest();
             xhr.open('GET', href, false);
             xhr.send(null);
-            
             if (xhr.status === 200 && xhr.responseText) {
-              const cssText = xhr.responseText;
               const inlineStyle = clonedDoc.createElement('style');
-              inlineStyle.innerHTML = processCssText(cssText);
+              inlineStyle.textContent = processCssText(xhr.responseText);
               clonedDoc.head.appendChild(inlineStyle);
             }
           }
-          // Remove link tag in all cases to prevent html2canvas from failing CORS fetch
           link.remove();
         }
-      } catch (linkErr) {
-        console.warn("Failsafe: error checking/processing link tag:", linkErr);
+      } catch {
         try {
           link.remove();
-        } catch (e) {}
-      }
-    });
-
-    // 1.2 Global string replacement in the HEAD to catch missed references
-    try {
-      const headHtml = clonedDoc.head.innerHTML;
-      if (headHtml && headHtml.match(new RegExp(regexValue, 'i'))) {
-        clonedDoc.head.innerHTML = processCssText(headHtml);
-      }
-    } catch (headErr) {
-      console.warn("Failsafe: error processing head HTML:", headErr);
-    }
-
-    // 2. Sanitize inline styles of elements (no aggressive attribute loop to avoid crash)
-    const elements = clonedDoc.querySelectorAll('*');
-    elements.forEach((el) => {
-      if (el instanceof HTMLElement) {
-        try {
-          const inlineStyle = el.getAttribute('style');
-          if (inlineStyle && inlineStyle.match(new RegExp(regexValue, 'i'))) {
-            el.setAttribute('style', processCssText(inlineStyle));
-          }
-        } catch (elErr) {
-          // ignore element level error
+        } catch {
+          // ignore
         }
       }
     });
 
-    // 3. Inject a heavy fallback stylesheet to override common Tailwind 4 variables globally
+    // 2. Sanitize every <style> tag anywhere in clonedDoc
+    const styleTags = Array.from(clonedDoc.getElementsByTagName('style'));
+    styleTags.forEach((tag) => {
+      try {
+        const cssText = tag.textContent || tag.innerHTML;
+        if (cssText && UNSUPPORTED_FN_TRIGGER.test(cssText)) {
+          tag.textContent = processCssText(cssText);
+        }
+      } catch (styleErr) {
+        console.warn('Failsafe: error sanitizing a style tag:', styleErr);
+      }
+    });
+
+    // 3. Append safe fallback CSS variables for Tailwind v4 shadow/ring/palette defaults
     try {
       const fallbackStyle = clonedDoc.createElement('style');
-      fallbackStyle.innerHTML = `
+      const varLines: string[] = [];
+      for (const [name, shades] of Object.entries(PALETTES)) {
+        for (const [shade, hex] of Object.entries(shades)) {
+          varLines.push(`--color-${name}-${shade}: ${hex} !important;`);
+        }
+      }
+      fallbackStyle.textContent = `
         *, ::before, ::after {
-          /* Force override all problematic color variables */
-          --color-emerald-50: ${EMERALD[50]} !important;
-          --color-emerald-100: ${EMERALD[100]} !important;
-          --color-emerald-200: ${EMERALD[200]} !important;
-          --color-emerald-300: ${EMERALD[300]} !important;
-          --color-emerald-400: ${EMERALD[400]} !important;
-          --color-emerald-500: ${EMERALD[500]} !important;
-          --color-emerald-600: ${EMERALD[600]} !important;
-          --color-emerald-700: ${EMERALD[700]} !important;
-          --color-emerald-800: ${EMERALD[800]} !important;
-          --color-emerald-900: ${EMERALD[900]} !important;
-          --color-emerald-950: ${EMERALD[950]} !important;
-          
-          --color-amber-50: ${AMBER[50]} !important;
-          --color-amber-100: ${AMBER[100]} !important;
-          --color-amber-200: ${AMBER[200]} !important;
-          --color-amber-300: ${AMBER[300]} !important;
-          --color-amber-400: ${AMBER[400]} !important;
-          --color-amber-500: ${AMBER[500]} !important;
-          --color-amber-600: ${AMBER[600]} !important;
-          --color-amber-700: ${AMBER[700]} !important;
-          --color-amber-800: ${AMBER[800]} !important;
-          --color-amber-900: ${AMBER[900]} !important;
-          --color-amber-950: ${AMBER[950]} !important;
-
-          --color-red-50: ${RED[50]} !important;
-          --color-red-100: ${RED[100]} !important;
-          --color-red-200: ${RED[200]} !important;
-          --color-red-300: ${RED[300]} !important;
-          --color-red-400: ${RED[400]} !important;
-          --color-red-500: ${RED[500]} !important;
-          --color-red-600: ${RED[600]} !important;
-          --color-red-700: ${RED[700]} !important;
-          --color-red-800: ${RED[800]} !important;
-          --color-red-900: ${RED[900]} !important;
-          --color-red-950: ${RED[950]} !important;
-
-          --color-gray-50: ${GRAY[50]} !important;
-          --color-gray-100: ${GRAY[100]} !important;
-          --color-gray-200: ${GRAY[200]} !important;
-          --color-gray-300: ${GRAY[300]} !important;
-          --color-gray-400: ${GRAY[400]} !important;
-          --color-gray-500: ${GRAY[500]} !important;
-          --color-gray-600: ${GRAY[600]} !important;
-          --color-gray-700: ${GRAY[700]} !important;
-          --color-gray-800: ${GRAY[800]} !important;
-          --color-gray-900: ${GRAY[900]} !important;
-          --color-gray-950: ${GRAY[950]} !important;
-          
+          ${varLines.join('\n          ')}
           --color-white: #ffffff !important;
           --color-black: #000000 !important;
-          
-          /* Reset problematic internal Tailwind variables */
           --tw-ring-color: transparent !important;
           --tw-ring-shadow: none !important;
           --tw-shadow: none !important;
@@ -330,125 +373,87 @@ export function sanitizeHtml2Canvas(clonedDoc: Document) {
           --tw-outline-style: none !important;
           --tw-ring-offset-width: 0 !important;
           --tw-ring-offset-color: transparent !important;
-          
-          /* Reset shadow-related variables that use oklch in TW4 */
           --tw-shadow-color: transparent !important;
           --tw-inset-shadow-color: transparent !important;
           --tw-ring-inset-shadow-color: transparent !important;
-          
-          /* Additional TW4 color variables that might cause issues */
-          --color-primary: ${EMERALD[900]} !important;
-          --color-primary-light: ${EMERALD[500]} !important;
+          --color-primary: ${PALETTES.emerald[900]} !important;
+          --color-primary-light: ${PALETTES.emerald[500]} !important;
         }
-        
         html, body {
-          background-color: white !important;
-          color: black !important;
+          background-color: #ffffff !important;
+          color: #000000 !important;
         }
       `;
       clonedDoc.head.appendChild(fallbackStyle);
     } catch (fallbackErr) {
-      console.warn("Failsafe: error appending fallback styles:", fallbackErr);
+      console.warn('Failsafe: error appending fallback styles:', fallbackErr);
     }
 
-    // 4. Force specific class-to-color mapping for elements to be 100% sure html2canvas sees hex/rgb
-    const colorMap: Record<string, string> = {
-      'bg-emerald-955': '#022c22',
-      'bg-emerald-950': '#022c22',
-      'bg-emerald-900': '#064e3b',
-      'bg-emerald-800': '#065f46',
-      'bg-emerald-700': '#047857',
-      'bg-emerald-600': '#10b981',
-      'bg-emerald-500': '#10b981',
-      'bg-emerald-400': '#34d399',
-      'bg-emerald-300': '#6ee7b7',
-      'bg-emerald-200': '#a7f3d0',
-      'bg-emerald-100': '#d1fae5',
-      'bg-emerald-50': '#ecfdf5',
-      'text-emerald-955': '#022c22',
-      'text-emerald-950': '#022c22',
-      'text-emerald-900': '#064e3b',
-      'text-emerald-800': '#065f46',
-      'text-emerald-700': '#047857',
-      'text-emerald-600': '#059669',
-      'text-emerald-500': '#10b981',
-      'border-emerald-900': '#064e3b',
-      'border-emerald-800': '#065f46',
-      'border-emerald-300': '#6ee7b7',
-      'bg-emerald-50/20': 'rgba(236, 253, 245, 0.2)',
-      'bg-emerald-50/50': 'rgba(236, 253, 245, 0.5)',
-      'bg-emerald-100/30': 'rgba(209, 250, 229, 0.3)',
-      'bg-emerald-100/50': 'rgba(209, 250, 229, 0.5)',
-      'border-emerald-900/10': 'rgba(6, 78, 59, 0.1)',
-      'border-emerald-900/20': 'rgba(6, 78, 59, 0.2)',
-      'border-emerald-900/30': 'rgba(6, 78, 59, 0.3)',
+    // 4. Cross-realm computed style scrubbing on EVERY element (HTML and SVG!)
+    // IMPORTANT: Never use `el instanceof HTMLElement` because clonedDoc lives in a separate iframe realm
+    // and SVGElement is not an HTMLElement.
+    const view = clonedDoc.defaultView || window;
+    const colorProps: Array<[keyof CSSStyleDeclaration, string]> = [
+      ['color', 'color'],
+      ['backgroundColor', 'background-color'],
+      ['borderTopColor', 'border-top-color'],
+      ['borderRightColor', 'border-right-color'],
+      ['borderBottomColor', 'border-bottom-color'],
+      ['borderLeftColor', 'border-left-color'],
+      ['outlineColor', 'outline-color'],
+      ['textDecorationColor', 'text-decoration-color'],
+      ['webkitTextStrokeColor', '-webkit-text-stroke-color'],
+      ['fill', 'fill'],
+      ['stroke', 'stroke'],
+      ['stopColor', 'stop-color'],
+      ['floodColor', 'flood-color'],
+      ['lightingColor', 'lighting-color'],
+      ['boxShadow', 'box-shadow'],
+      ['textShadow', 'text-shadow'],
+      ['backgroundImage', 'background-image'],
+    ];
 
-      // Gray & Neutrals
-      'bg-gray-50': '#fafafa',
-      'bg-gray-100': '#f5f5f5',
-      'bg-gray-200': '#e5e5e5',
-      'bg-gray-300': '#d4d4d4',
-      'bg-gray-400': '#a3a3a3',
-      'bg-gray-500': '#737373',
-      'bg-neutral-50': '#fafafa',
-      'bg-neutral-100': '#f5f5f5',
-      'bg-neutral-200': '#e5e5e5',
-      'text-gray-500': '#737373',
-      'text-gray-700': '#404040',
-      'text-gray-900': '#171717',
-      'border-gray-200': '#e5e5e5',
-      'border-gray-300': '#d4d4d4',
+    const allElements = [
+      clonedDoc.documentElement,
+      clonedDoc.body,
+      ...Array.from(clonedDoc.querySelectorAll('*')),
+    ].filter(Boolean);
 
-      // Ambers (Result boxes & backgrounds)
-      'bg-amber-50': '#fffbeb',
-      'bg-amber-100': '#fef3c7',
-      'bg-amber-200': '#fde68a',
-      'bg-amber-500': '#f59e0b',
-      'bg-amber-600': '#d97706',
-      'bg-amber-700': '#b45309',
-      'text-amber-900': '#78350f',
-      'text-amber-800': '#92400e',
-      'text-amber-700': '#b45309',
-      'border-amber-200': '#fde68a',
-      'border-amber-300': '#fcd34d',
-      'border-amber-500': '#f59e0b',
+    allElements.forEach((el) => {
+      try {
+        if (!el || !('style' in el)) return;
+        const styledEl = el as HTMLElement;
 
-      // Reds
-      'bg-red-50': '#fef2f2',
-      'bg-red-100': '#fee2e2',
-      'bg-red-500': '#ef4444',
-      'text-red-600': '#dc2626',
-      'text-red-700': '#b91c1c',
-      'border-red-200': '#fecaca',
-    };
-
-    elements.forEach((el) => {
-      if (el instanceof HTMLElement) {
-        try {
-          Object.entries(colorMap).forEach(([className, color]) => {
-            if (el.classList.contains(className)) {
-              if (className.startsWith('bg-')) el.style.backgroundColor = color;
-              else if (className.startsWith('text-')) el.style.color = color;
-              else if (className.startsWith('border-')) el.style.borderColor = color;
-            }
-          });
-          
-          // Fix image display issues
-          if (el.tagName === 'IMG') {
-            el.style.display = 'block';
-            (el as HTMLImageElement).referrerPolicy = 'no-referrer';
-          }
-          
-          // Fix table border collapse which often breaks in html2canvas
-          if (el.tagName === 'TABLE') {
-            el.style.borderCollapse = 'collapse';
-          }
-        } catch (elMapErr) {
-          // ignore
+        // Clean inline style attribute if needed
+        const inlineStyle = styledEl.getAttribute?.('style');
+        if (inlineStyle && UNSUPPORTED_FN_TRIGGER.test(inlineStyle)) {
+          styledEl.setAttribute('style', processCssText(inlineStyle));
         }
+
+        // Clean computed styles so html2canvas CSSParsedDeclaration never encounters oklch/oklab/color-mix/color()
+        const cs = view.getComputedStyle(styledEl);
+        for (const [camelProp, kebabProp] of colorProps) {
+          const val = cs[camelProp];
+          if (typeof val === 'string' && val && UNSUPPORTED_FN_TRIGGER.test(val)) {
+            const safeVal = scrubUnsupportedCalls(val, (_fnName, fullCall) =>
+              toSafeRgb(fullCall, kebabProp === 'color' ? '#000000' : 'rgba(0, 0, 0, 0)')
+            );
+            styledEl.style.setProperty(kebabProp, safeVal, 'important');
+          }
+        }
+
+        const tag = styledEl.tagName?.toUpperCase();
+        if (tag === 'IMG') {
+          styledEl.style.display = 'block';
+          (styledEl as HTMLImageElement).referrerPolicy = 'no-referrer';
+        } else if (tag === 'TABLE') {
+          styledEl.style.borderCollapse = 'collapse';
+        }
+      } catch {
+        // ignore element-level errors
       }
     });
   } catch (globalErr) {
-    console.warn("Failsafe: global error in sanitizeHtml2Canvas:", globalErr);
+    console.warn('Failsafe: global error in sanitizeHtml2Canvas:', globalErr);
   }
 }

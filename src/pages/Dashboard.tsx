@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { collection, query, getDocs, where } from 'firebase/firestore';
+import { collection, query, getDocs, where, doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Users, GraduationCap, ClipboardCheck, BookOpen, Star, Sparkles, BookOpenCheck, ArrowUpRight, TrendingUp } from 'lucide-react';
 import { Section } from '../types';
@@ -183,8 +183,7 @@ export default function Dashboard({ setActiveTab, isReadOnly = false, userRole =
     setEmailSuccess(null);
     
     try {
-      const { doc: fireDoc, setDoc } = await import('firebase/firestore');
-      await setDoc(fireDoc(db, 'authorized_emails', emailClean), {
+      await setDoc(doc(db, 'authorized_emails', emailClean), {
         email: emailClean,
         role: 'viewer',
         addedAt: new Date().toISOString(),
@@ -208,8 +207,7 @@ export default function Dashboard({ setActiveTab, isReadOnly = false, userRole =
     if (!window.confirm(`کیا آپ واقعی ${emailId} کو مجاز فہرست سے ہٹانا چاہتے ہیں؟`)) return;
     
     try {
-      const { doc: fireDoc, deleteDoc } = await import('firebase/firestore');
-      await deleteDoc(fireDoc(db, 'authorized_emails', emailId));
+      await deleteDoc(doc(db, 'authorized_emails', emailId));
       setAuthorizedEmails(prev => prev.filter(item => item.id !== emailId));
     } catch (error) {
       console.error("Error removing email:", error);

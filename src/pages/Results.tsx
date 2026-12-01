@@ -4,7 +4,7 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { collection, query, where, getDocs, addDoc, serverTimestamp, updateDoc, doc } from 'firebase/firestore';
 import { Section, Student, ExamResult, ExamType } from '../types';
 import { CLASS_DATA } from '../constants';
-import { GraduationCap, Search, Save, FileText, ChevronRight, Loader2, Info, FileSpreadsheet, Download, Copy, Image } from 'lucide-react';
+import { GraduationCap, Search, Save, FileText, ChevronRight, Loader2, Info, FileSpreadsheet, Download, Copy, Image, Trophy, Award } from 'lucide-react';
 import { cn, sanitizeHtml2Canvas } from '../lib/utils';
 import * as XLSX from 'xlsx';
 import html2canvas from 'html2canvas';
@@ -19,7 +19,7 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
     return y.toString();
   });
   const [selectedYear, setSelectedYear] = useState<string>(currentYear.toString());
-  const [activeTab, setActiveTab] = useState<'report-card' | 'reports' | 'class-entry'>('class-entry');
+  const [activeTab, setActiveTab] = useState<'report-card' | 'reports' | 'class-entry' | 'top-positions'>('class-entry');
   const [regNoSearch, setRegNoSearch] = useState('');
   const [student, setStudent] = useState<Student | null>(null);
   const [studentAllResults, setStudentAllResults] = useState<Record<string, any>>({});
@@ -48,6 +48,29 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
   const [downloadingImage, setDownloadingImage] = useState(false);
   const collectiveRef = useRef<HTMLDivElement>(null);
   const individualRef = useRef<HTMLDivElement>(null);
+  const topPositionsRef = useRef<HTMLDivElement>(null);
+
+  // Top 3 Position Holders State
+  const [topPosSection, setTopPosSection] = useState<Section | 'all'>('all');
+  const [topPosClass, setTopPosClass] = useState<string>('all');
+  const [topPosGroups, setTopPosGroups] = useState<
+    {
+      section: string;
+      className: string;
+      holders: {
+        rank: number;
+        studentId: string;
+        regNo: string;
+        name: string;
+        fatherName: string;
+        quarterly: number;
+        halfYearly: number;
+        annual: number;
+        grandTotal: number;
+      }[];
+    }[]
+  >([]);
+  const [topPosLoading, setTopPosLoading] = useState(false);
 
   const normalizeStudentSubjects = (subjects?: Record<string, any>) => {
     if (!subjects) return {};
@@ -387,6 +410,265 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchTopPositions = async (
+    yearToLoad: string = selectedYear,
+    sectionFilter: Section | 'all' = topPosSection,
+    classFilter: string = topPosClass
+  ) => {
+    setTopPosLoading(true);
+    try {
+      const [resultsSnap, studentsSnap] = await Promise.all([
+        getDocs(query(collection(db, 'results'), where('year', '==', yearToLoad))),
+        getDocs(collection(db, 'students')),
+      ]);
+
+      const studentsMap: Record<string, Student> = {};
+      studentsSnap.forEach((d) => {
+        studentsMap[d.id] = { id: d.id, ...d.data() } as Student;
+      });
+
+      // Aggregate exam totals per student
+      const perStudent: Record<
+        string,
+        {
+          student: Student;
+          className: string;
+          quarterly: number;
+          halfYearly: number;
+          annual: number;
+        }
+      > = {};
+
+      resultsSnap.forEach((d) => {
+        const res = d.data();
+        const stu = studentsMap[res.studentId];
+        if (!stu) return;
+
+        if (!perStudent[stu.id]) {
+          perStudent[stu.id] = {
+            student: stu,
+            className: res.class || stu.currentClass || '',
+            quarterly: 0,
+            halfYearly: 0,
+            annual: 0,
+          };
+        }
+
+        const entry = perStudent[stu.id];
+        const marksVal = Number(res.totalMarks) || 0;
+        if (res.examType === ExamType.QUARTERLY) {
+          entry.quarterly = marksVal;
+          if (!entry.className && res.class) entry.className = res.class;
+        } else if (res.examType === ExamType.HALF_YEARLY) {
+          entry.halfYearly = marksVal;
+          if (res.class) entry.className = res.class;
+        } else if (res.examType === ExamType.ANNUAL) {
+          entry.annual = marksVal;
+          if (res.class) entry.className = res.class;
+        }
+      });
+
+      // Group students by section + className
+      const grouped: Record<
+        string,
+        {
+          section: string;
+          className: string;
+          items: {
+            studentId: string;
+            regNo: string;
+            name: string;
+            fatherName: string;
+            quarterly: number;
+            halfYearly: number;
+            annual: number;
+            grandTotal: number;
+          }[];
+        }
+      > = {};
+
+      Object.values(perStudent).forEach((entry) => {
+        const { student: stu, className, quarterly, halfYearly, annual } = entry;
+        const grandTotal = quarterly + halfYearly + annual;
+        if (grandTotal <= 0) return;
+
+        if (sectionFilter !== 'all' && stu.section !== sectionFilter) return;
+        if (classFilter !== 'all' && className !== classFilter) return;
+
+        const key = `${stu.section}__${className}`;
+        if (!grouped[key]) {
+          grouped[key] = {
+            section: stu.section,
+            className,
+            items: [],
+          };
+        }
+        grouped[key].items.push({
+          studentId: stu.id,
+          regNo: stu.regNo || '',
+          name: stu.name || '',
+          fatherName: stu.fatherName || '-',
+          quarterly,
+          halfYearly,
+          annual,
+          grandTotal,
+        });
+      });
+
+      // Order groups nicely following Section & CLASS_DATA order
+      const sectionOrder = Object.values(Section);
+      const sortedGroups = Object.values(grouped)
+        .map((group) => {
+          group.items.sort((a, b) => {
+            if (b.grandTotal !== a.grandTotal) return b.grandTotal - a.grandTotal;
+            if (b.annual !== a.annual) return b.annual - a.annual;
+            return a.regNo.localeCompare(b.regNo, undefined, { numeric: true });
+          });
+
+          const holders: {
+            rank: number;
+            studentId: string;
+            regNo: string;
+            name: string;
+            fatherName: string;
+            quarterly: number;
+            halfYearly: number;
+            annual: number;
+            grandTotal: number;
+          }[] = [];
+
+          let currentRank = 1;
+          for (let i = 0; i < group.items.length; i++) {
+            if (i > 0 && group.items[i].grandTotal < group.items[i - 1].grandTotal) {
+              currentRank = i + 1;
+            }
+            if (currentRank > 3) break;
+            holders.push({
+              rank: currentRank,
+              ...group.items[i],
+            });
+          }
+
+          return {
+            section: group.section,
+            className: group.className,
+            holders,
+          };
+        })
+        .filter((g) => g.holders.length > 0)
+        .sort((a, b) => {
+          const secDiff =
+            sectionOrder.indexOf(a.section as Section) -
+            sectionOrder.indexOf(b.section as Section);
+          if (secDiff !== 0) return secDiff;
+          const classesA = CLASS_DATA[a.section as Section] || [];
+          const idxA = classesA.findIndex((c) => c.name === a.className);
+          const idxB = classesA.findIndex((c) => c.name === b.className);
+          if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+          return a.className.localeCompare(b.className, 'ur');
+        });
+
+      setTopPosGroups(sortedGroups);
+    } catch (e: any) {
+      console.error(e);
+      if (e.code === 'unavailable') {
+        setConnectionError(true);
+        alert('کلاؤڈ فائر اسٹور سے رابطہ نہیں ہو سکا۔ براہ کرم اپنا انٹرنیٹ چیک کریں۔');
+      } else {
+        handleFirestoreError(e, OperationType.LIST, 'results');
+      }
+    } finally {
+      setTopPosLoading(false);
+    }
+  };
+
+  const downloadTopPositionsExcel = () => {
+    if (topPosGroups.length === 0) return;
+    const rankLabels: Record<number, string> = {
+      1: 'پہلی پوزیشن (اول)',
+      2: 'دوسری پوزیشن (دوم)',
+      3: 'تیسری پوزیشن (سوم)',
+    };
+
+    const aoa: any[][] = [
+      ['جامعہ تعلیم القرآن ناگمان ضلع پشاور'],
+      [`ٹاپ تھری پوزیشن ہولڈرز (تمام امتحانات کے مجموعی نمبرات) - ${selectedYear}ء`],
+      [],
+      ['سیکشن', 'درجہ', 'پوزیشن', 'رجسٹریشن نمبر', 'نام طالب علم', 'والد کا نام', 'سہ ماہی', 'شش ماہی', 'سالانہ', 'مجموعہ نمبرات'],
+    ];
+
+    topPosGroups.forEach((group) => {
+      group.holders.forEach((h) => {
+        aoa.push([
+          group.section,
+          group.className,
+          rankLabels[h.rank] || h.rank,
+          h.regNo,
+          h.name,
+          h.fatherName,
+          h.quarterly,
+          h.halfYearly,
+          h.annual,
+          h.grandTotal,
+        ]);
+      });
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 9 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 9 } },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Top 3 Positions');
+    XLSX.writeFile(wb, `Top_3_Position_Holders_${selectedYear}.xlsx`);
+  };
+
+  const downloadTopPositionsPDF = async () => {
+    if (!topPositionsRef.current) return;
+    setDownloadingPDF(true);
+    try {
+      await document.fonts.ready;
+      const canvas = await html2canvas(topPositionsRef.current, {
+        scale: 2.5,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+        imageTimeout: 0,
+        onclone: (clonedDoc) => {
+          sanitizeHtml2Canvas(clonedDoc);
+        },
+      });
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF('p', 'mm', 'a4');
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const margin = 8;
+      const contentWidth = pdfWidth - margin * 2;
+      const imgHeight = (canvas.height * contentWidth) / canvas.width;
+
+      let heightLeft = imgHeight;
+      let position = margin;
+
+      pdf.addImage(imgData, 'PNG', margin, position, contentWidth, imgHeight, undefined, 'FAST');
+      heightLeft -= pageHeight - margin * 2;
+
+      while (heightLeft > 0) {
+        position = heightLeft - imgHeight + margin;
+        pdf.addPage();
+        pdf.addImage(imgData, 'PNG', margin, position, contentWidth, imgHeight, undefined, 'FAST');
+        heightLeft -= pageHeight - margin * 2;
+      }
+
+      pdf.save(`Top_3_Position_Holders_${selectedYear}.pdf`);
+    } catch (e) {
+      console.error(e);
+      alert('پی ڈی ایف ڈاؤن لوڈ کرنے میں غلطی ہوئی۔');
+    } finally {
+      setDownloadingPDF(false);
     }
   };
 
@@ -753,25 +1035,42 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
           <h1 className="text-4xl font-black text-gray-900 tracking-tight">امتحانات اور نتائج</h1>
           <p className="text-gray-500 font-bold text-lg">طلباء کے تعلیمی ریکارڈ اور رزلٹ کارڈز کا انتظام</p>
         </div>
-        <div className="flex bg-[#022c22] p-1.5 rounded-2xl border border-white/5 shadow-premium self-start">
-          {[
-            { id: 'class-entry', label: 'درجہ وار اندراج' },
-            { id: 'report-card', label: 'انفرادی رزلٹ کارڈ' },
-            { id: 'reports', label: 'اجتماعی رزلٹ شیٹ' }
-          ].map((tab) => (
-            <button 
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={cn(
-                "px-8 py-3 rounded-xl font-bold text-base transition-all whitespace-nowrap", 
-                activeTab === tab.id 
-                  ? "bg-emerald-600 text-white shadow-lg scale-105" 
-                  : "text-emerald-100/50 hover:text-white"
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-3 self-start">
+          <div className="flex flex-wrap bg-[#022c22] p-1.5 rounded-2xl border border-white/5 shadow-premium">
+            {[
+              { id: 'class-entry', label: 'درجہ وار اندراج' },
+              { id: 'report-card', label: 'انفرادی رزلٹ کارڈ' },
+              { id: 'reports', label: 'اجتماعی رزلٹ شیٹ' }
+            ].map((tab) => (
+              <button 
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as any)}
+                className={cn(
+                  "px-6 lg:px-8 py-3 rounded-xl font-bold text-base transition-all whitespace-nowrap", 
+                  activeTab === tab.id 
+                    ? "bg-emerald-600 text-white shadow-lg scale-105" 
+                    : "text-emerald-100/50 hover:text-white"
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={() => {
+              setActiveTab('top-positions');
+              fetchTopPositions(selectedYear, topPosSection, topPosClass);
+            }}
+            className={cn(
+              "px-6 py-3.5 rounded-2xl font-black text-base transition-all flex items-center gap-2.5 shadow-lg whitespace-nowrap cursor-pointer border",
+              activeTab === 'top-positions'
+                ? "bg-amber-500 text-emerald-950 border-amber-400 shadow-amber-500/25 scale-105"
+                : "bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-emerald-950 border-amber-400/50"
+            )}
+          >
+            <Trophy className="w-5 h-5" />
+            <span>ٹاپ تھری پوزیشن ہولڈرز</span>
+          </button>
         </div>
       </div>
 
@@ -1376,7 +1675,7 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
             </motion.div>
           )}
         </div>
-      ) : (
+      ) : activeTab === 'reports' ? (
         <div className="space-y-8">
           <div className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100 grid grid-cols-1 md:grid-cols-5 gap-6 items-end">
             <div className="space-y-2 text-right">
@@ -1595,6 +1894,234 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
               </div>
               </div>
             </motion.div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-8">
+          {/* Filter Card */}
+          <div className="bg-white p-8 rounded-[2.5rem] shadow-premium border border-gray-100 grid grid-cols-1 md:grid-cols-4 gap-6 items-end">
+            <div className="space-y-3 text-right">
+              <label className="text-sm font-black text-emerald-900 pr-2">سیکشن منتخب کریں</label>
+              <select
+                value={topPosSection}
+                onChange={(e) => {
+                  const nextSec = e.target.value as Section | 'all';
+                  setTopPosSection(nextSec);
+                  setTopPosClass('all');
+                  fetchTopPositions(selectedYear, nextSec, 'all');
+                }}
+                className="w-full px-5 py-4 bg-gray-50 border-2 border-gray-100 rounded-2xl focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 outline-none transition-all font-bold text-lg"
+              >
+                <option value="all">تمام سیکشنز</option>
+                {Object.values(Section).map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-3 text-right">
+              <label className="text-sm font-black text-emerald-900 pr-2">درجہ منتخب کریں</label>
+              <select
+                value={topPosClass}
+                onChange={(e) => {
+                  const nextCls = e.target.value;
+                  setTopPosClass(nextCls);
+                  fetchTopPositions(selectedYear, topPosSection, nextCls);
+                }}
+                className="w-full px-5 py-4 bg-gray-50 border-2 border-gray-100 rounded-2xl focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 outline-none transition-all font-bold text-lg"
+              >
+                <option value="all">تمام درجات (درجہ وار)</option>
+                {(topPosSection === 'all'
+                  ? Array.from(new Set(Object.values(CLASS_DATA).flatMap((list) => list.map((c) => c.name))))
+                  : CLASS_DATA[topPosSection as Section]?.map((c) => c.name) || []
+                ).map((clsName) => (
+                  <option key={clsName} value={clsName}>{clsName}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-3 text-right">
+              <label className="text-sm font-black text-emerald-900 pr-2">تعلیمی سال</label>
+              <select
+                value={selectedYear}
+                onChange={(e) => {
+                  const nextYear = e.target.value;
+                  setSelectedYear(nextYear);
+                  fetchTopPositions(nextYear, topPosSection, topPosClass);
+                }}
+                className="w-full px-5 py-4 bg-gray-50 border-2 border-gray-100 rounded-2xl focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 outline-none transition-all font-bold text-lg"
+              >
+                {academicYears.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              onClick={() => fetchTopPositions(selectedYear, topPosSection, topPosClass)}
+              disabled={topPosLoading}
+              className="bg-emerald-600 h-[62px] rounded-2xl text-white font-black text-lg hover:bg-emerald-700 transition-all flex items-center justify-center gap-3 shadow-lg shadow-emerald-900/10 disabled:opacity-50"
+            >
+              {topPosLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5" />}
+              <span>پوزیشن ہولڈرز دیکھیں</span>
+            </button>
+          </div>
+
+          {topPosLoading ? (
+            <div className="bg-white rounded-3xl p-16 text-center shadow-sm border border-gray-100 flex flex-col items-center justify-center gap-4">
+              <Loader2 className="w-10 h-10 animate-spin text-emerald-600" />
+              <p className="text-gray-600 font-bold text-lg">تمام امتحانات کے مجموعی نمبرات کا حساب ہو رہا ہے...</p>
+            </div>
+          ) : topPosGroups.length === 0 ? (
+            <div className="bg-white rounded-3xl p-16 text-center shadow-sm border border-gray-100 space-y-3">
+              <Award className="w-12 h-12 text-gray-300 mx-auto" />
+              <p className="text-gray-500 font-bold text-lg">
+                منتخب کردہ سال ({selectedYear}ء) اور فلٹرز کے لیے کوئی امتحانی ریکارڈ نہیں ملا۔
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Action Buttons Bar */}
+              <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-wrap items-center justify-between gap-4 no-print">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                    <Trophy className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-black text-gray-900">
+                      ٹاپ تھری پوزیشن ہولڈرز — مجموعی امتحانات ({selectedYear}ء)
+                    </h2>
+                    <p className="text-sm text-gray-500 font-bold">
+                      سہ ماہی، شش ماہی اور سالانہ امتحانات کے مجموعی نمبرات کی بنیاد پر
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={downloadTopPositionsExcel}
+                    className="flex items-center gap-2 bg-emerald-50 text-emerald-700 px-5 py-2.5 rounded-xl font-bold border border-emerald-200 hover:bg-emerald-100 transition-all"
+                  >
+                    <FileSpreadsheet className="w-5 h-5" />
+                    <span>ایکسل ڈاؤن لوڈ</span>
+                  </button>
+                  <button
+                    onClick={downloadTopPositionsPDF}
+                    disabled={downloadingPDF}
+                    className="flex items-center gap-2 bg-red-600 text-white px-5 py-2.5 rounded-xl font-bold hover:bg-red-700 shadow-md disabled:opacity-50 transition-all"
+                  >
+                    {downloadingPDF ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
+                    <span>پی ڈی ایف ڈاؤن لوڈ</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Printable / Exportable Top 3 Position Holders Container */}
+              <div
+                ref={topPositionsRef}
+                className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100 space-y-8"
+              >
+                <div className="text-center border-b-2 border-emerald-900/20 pb-5 space-y-2">
+                  <div className="flex items-center justify-center gap-3">
+                    <img src={logo} alt="Logo" className="w-12 h-12 object-contain" />
+                    <h2 className="text-3xl font-black text-emerald-950 font-nastaleeq">
+                      جامعہ تعلیم القرآن ناگمان ضلع پشاور
+                    </h2>
+                  </div>
+                  <p className="text-xl font-bold text-emerald-800">
+                    فہرست ٹاپ تھری پوزیشن ہولڈرز (مجموعی امتحانات: سہ ماہی + شش ماہی + سالانہ — {selectedYear}ء)
+                  </p>
+                </div>
+
+                <div className="space-y-8">
+                  {topPosGroups.map((group) => (
+                    <div
+                      key={`${group.section}-${group.className}`}
+                      className="border-2 border-emerald-900/15 rounded-2xl overflow-hidden"
+                    >
+                      <div className="bg-emerald-900 text-white px-6 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-lg font-black flex items-center gap-2">
+                          <GraduationCap className="w-5 h-5 text-amber-300" />
+                          <span>{group.className}</span>
+                        </h3>
+                        <span className="text-sm font-bold text-emerald-100 bg-white/10 px-3 py-1 rounded-lg">
+                          {group.section}
+                        </span>
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-right border-collapse">
+                          <thead>
+                            <tr className="bg-emerald-50 text-emerald-950 text-sm border-b border-emerald-100">
+                              <th className="py-3.5 px-4 font-black text-center w-36">پوزیشن</th>
+                              <th className="py-3.5 px-4 font-black text-center w-36">رجسٹریشن نمبر</th>
+                              <th className="py-3.5 px-4 font-black">طالب علم کا نام</th>
+                              <th className="py-3.5 px-4 font-black">والد کا نام (ولدیت)</th>
+                              <th className="py-3.5 px-4 font-black text-center">سہ ماہی</th>
+                              <th className="py-3.5 px-4 font-black text-center">شش ماہی</th>
+                              <th className="py-3.5 px-4 font-black text-center">سالانہ</th>
+                              <th className="py-3.5 px-4 font-black text-center bg-amber-50 text-amber-950">مجموعہ نمبرات</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100">
+                            {group.holders.map((holder) => {
+                              const posLabel =
+                                holder.rank === 1
+                                  ? 'اول (1st)'
+                                  : holder.rank === 2
+                                  ? 'دوم (2nd)'
+                                  : 'سوم (3rd)';
+                              const badgeClass =
+                                holder.rank === 1
+                                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                  : holder.rank === 2
+                                  ? 'bg-slate-100 text-slate-800 border-slate-300'
+                                  : 'bg-orange-100 text-orange-900 border-orange-300';
+
+                              return (
+                                <tr key={holder.studentId} className="hover:bg-emerald-50/30 transition-colors">
+                                  <td className="py-3.5 px-4 text-center">
+                                    <span
+                                      className={cn(
+                                        'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border',
+                                        badgeClass
+                                      )}
+                                    >
+                                      <Award className="w-3.5 h-3.5" />
+                                      <span>{posLabel}</span>
+                                    </span>
+                                  </td>
+                                  <td className="py-3.5 px-4 text-center font-mono text-sm font-bold text-gray-700">
+                                    {holder.regNo}
+                                  </td>
+                                  <td className="py-3.5 px-4 font-black text-gray-900 text-lg">
+                                    {holder.name}
+                                  </td>
+                                  <td className="py-3.5 px-4 font-bold text-gray-700 text-base">
+                                    {holder.fatherName}
+                                  </td>
+                                  <td className="py-3.5 px-4 text-center font-bold text-gray-600 font-mono">
+                                    {holder.quarterly || '-'}
+                                  </td>
+                                  <td className="py-3.5 px-4 text-center font-bold text-gray-600 font-mono">
+                                    {holder.halfYearly || '-'}
+                                  </td>
+                                  <td className="py-3.5 px-4 text-center font-bold text-gray-600 font-mono">
+                                    {holder.annual || '-'}
+                                  </td>
+                                  <td className="py-3.5 px-4 text-center font-black text-xl text-emerald-800 bg-amber-50/50 font-mono">
+                                    {holder.grandTotal}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
           )}
         </div>
       )}
