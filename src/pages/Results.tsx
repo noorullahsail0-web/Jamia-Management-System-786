@@ -597,7 +597,7 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
       ['جامعہ تعلیم القرآن ناگمان ضلع پشاور'],
       [`ٹاپ تھری پوزیشن ہولڈرز (تمام امتحانات کے مجموعی نمبرات) - ${selectedYear}ء`],
       [],
-      ['سیکشن', 'درجہ', 'پوزیشن', 'رجسٹریشن نمبر', 'نام طالب علم', 'والد کا نام', 'سہ ماہی', 'شش ماہی', 'سالانہ', 'مجموعہ نمبرات'],
+      ['سیکشن', 'درجہ', 'پوزیشن', 'نام طالب علم', 'والد کا نام', 'سہ ماہی', 'شش ماہی', 'سالانہ', 'مجموعہ نمبرات'],
     ];
 
     topPosGroups.forEach((group) => {
@@ -606,7 +606,6 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
           group.section,
           group.className,
           rankLabels[h.rank] || h.rank,
-          h.regNo,
           h.name,
           h.fatherName,
           h.quarterly,
@@ -619,8 +618,8 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
 
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws['!merges'] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: 9 } },
-      { s: { r: 1, c: 0 }, e: { r: 1, c: 9 } },
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 8 } },
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Top 3 Positions');
@@ -628,39 +627,65 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
   };
 
   const downloadTopPositionsPDF = async () => {
-    if (!topPositionsRef.current) return;
+    if (!topPositionsRef.current || topPosGroups.length === 0) return;
     setDownloadingPDF(true);
     try {
       await document.fonts.ready;
-      const canvas = await html2canvas(topPositionsRef.current, {
-        scale: 2.5,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-        imageTimeout: 0,
-        onclone: (clonedDoc) => {
-          sanitizeHtml2Canvas(clonedDoc);
-        },
-      });
-      const imgData = canvas.toDataURL('image/png');
+      const cardsPerPage = 3;
+      const totalPages = Math.ceil(topPosGroups.length / cardsPerPage);
       const pdf = new jsPDF('p', 'mm', 'a4');
       const pdfWidth = pdf.internal.pageSize.getWidth();
       const pageHeight = pdf.internal.pageSize.getHeight();
       const margin = 8;
-      const contentWidth = pdfWidth - margin * 2;
-      const imgHeight = (canvas.height * contentWidth) / canvas.width;
+      const maxContentWidth = pdfWidth - margin * 2;
+      const maxContentHeight = pageHeight - margin * 2;
 
-      let heightLeft = imgHeight;
-      let position = margin;
+      for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+        const startIdx = pageIdx * cardsPerPage;
+        const endIdx = startIdx + cardsPerPage;
 
-      pdf.addImage(imgData, 'PNG', margin, position, contentWidth, imgHeight, undefined, 'FAST');
-      heightLeft -= pageHeight - margin * 2;
+        const canvas = await html2canvas(topPositionsRef.current, {
+          scale: 2.2,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          logging: false,
+          imageTimeout: 0,
+          onclone: (clonedDoc) => {
+            const root = clonedDoc.querySelector('[data-top-pos-root]') as HTMLElement | null;
+            if (root) {
+              root.style.width = '780px';
+              root.style.minWidth = '780px';
+              root.style.maxWidth = '780px';
+              root.style.boxShadow = 'none';
+              root.style.border = 'none';
+            }
+            const cards = clonedDoc.querySelectorAll('[data-top-pos-card]');
+            cards.forEach((card, idx) => {
+              if (idx < startIdx || idx >= endIdx) {
+                (card as HTMLElement).style.display = 'none';
+              }
+            });
+            const scrollWrappers = clonedDoc.querySelectorAll('[data-top-pos-root] .overflow-x-auto');
+            scrollWrappers.forEach((w) => {
+              (w as HTMLElement).style.overflow = 'visible';
+            });
+            sanitizeHtml2Canvas(clonedDoc);
+          },
+        });
 
-      while (heightLeft > 0) {
-        position = heightLeft - imgHeight + margin;
-        pdf.addPage();
-        pdf.addImage(imgData, 'PNG', margin, position, contentWidth, imgHeight, undefined, 'FAST');
-        heightLeft -= pageHeight - margin * 2;
+        const imgData = canvas.toDataURL('image/png');
+        let drawWidth = maxContentWidth;
+        let drawHeight = (canvas.height * drawWidth) / canvas.width;
+
+        if (drawHeight > maxContentHeight) {
+          const ratio = maxContentHeight / drawHeight;
+          drawHeight = maxContentHeight;
+          drawWidth = drawWidth * ratio;
+        }
+
+        const xOffset = margin + (maxContentWidth - drawWidth) / 2;
+        if (pageIdx > 0) pdf.addPage();
+        pdf.addImage(imgData, 'PNG', xOffset, margin, drawWidth, drawHeight, undefined, 'FAST');
       }
 
       pdf.save(`Top_3_Position_Holders_${selectedYear}.pdf`);
@@ -2018,6 +2043,7 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
               {/* Printable / Exportable Top 3 Position Holders Container */}
               <div
                 ref={topPositionsRef}
+                data-top-pos-root="true"
                 className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100 space-y-8"
               >
                 <div className="text-center border-b-2 border-emerald-900/20 pb-5 space-y-2">
@@ -2036,6 +2062,7 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
                   {topPosGroups.map((group) => (
                     <div
                       key={`${group.section}-${group.className}`}
+                      data-top-pos-card="true"
                       className="border-2 border-emerald-900/15 rounded-2xl overflow-hidden"
                     >
                       <div className="bg-emerald-900 text-white px-6 py-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -2053,7 +2080,6 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
                           <thead>
                             <tr className="bg-emerald-50 text-emerald-950 text-sm border-b border-emerald-100">
                               <th className="py-3.5 px-4 font-black text-center w-36">پوزیشن</th>
-                              <th className="py-3.5 px-4 font-black text-center w-36">رجسٹریشن نمبر</th>
                               <th className="py-3.5 px-4 font-black">طالب علم کا نام</th>
                               <th className="py-3.5 px-4 font-black">والد کا نام (ولدیت)</th>
                               <th className="py-3.5 px-4 font-black text-center">سہ ماہی</th>
@@ -2079,19 +2105,17 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
 
                               return (
                                 <tr key={holder.studentId} className="hover:bg-emerald-50/30 transition-colors">
-                                  <td className="py-3.5 px-4 text-center">
+                                  <td className="py-3 px-4 text-center align-middle">
                                     <span
                                       className={cn(
-                                        'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border',
+                                        'inline-block px-3.5 pt-1 pb-2 rounded-full text-sm font-black border whitespace-nowrap leading-normal',
                                         badgeClass
                                       )}
+                                      style={{ lineHeight: '1.5' }}
                                     >
-                                      <Award className="w-3.5 h-3.5" />
-                                      <span>{posLabel}</span>
+                                      <Award className="w-3.5 h-3.5 inline ml-1.5 -mt-0.5" />
+                                      {posLabel}
                                     </span>
-                                  </td>
-                                  <td className="py-3.5 px-4 text-center font-mono text-sm font-bold text-gray-700">
-                                    {holder.regNo}
                                   </td>
                                   <td className="py-3.5 px-4 font-black text-gray-900 text-lg">
                                     {holder.name}
