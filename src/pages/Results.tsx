@@ -4,7 +4,7 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { collection, query, where, getDocs, addDoc, serverTimestamp, updateDoc, doc } from 'firebase/firestore';
 import { Section, Student, ExamResult, ExamType } from '../types';
 import { CLASS_DATA } from '../constants';
-import { GraduationCap, Search, Save, FileText, ChevronRight, Loader2, Info, FileSpreadsheet, Download, Copy, Image, Trophy, Award } from 'lucide-react';
+import { GraduationCap, Search, Save, FileText, ChevronRight, Loader2, Info, FileSpreadsheet, Download, Copy, Image, Trophy, Award, ClipboardList } from 'lucide-react';
 import { cn, sanitizeHtml2Canvas } from '../lib/utils';
 import * as XLSX from 'xlsx';
 import html2canvas from 'html2canvas';
@@ -19,7 +19,7 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
     return y.toString();
   });
   const [selectedYear, setSelectedYear] = useState<string>(currentYear.toString());
-  const [activeTab, setActiveTab] = useState<'report-card' | 'reports' | 'class-entry' | 'top-positions'>('class-entry');
+  const [activeTab, setActiveTab] = useState<'report-card' | 'reports' | 'class-entry' | 'top-positions' | 'all-performance'>('class-entry');
   const [regNoSearch, setRegNoSearch] = useState('');
   const [student, setStudent] = useState<Student | null>(null);
   const [studentAllResults, setStudentAllResults] = useState<Record<string, any>>({});
@@ -49,6 +49,7 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
   const collectiveRef = useRef<HTMLDivElement>(null);
   const individualRef = useRef<HTMLDivElement>(null);
   const topPositionsRef = useRef<HTMLDivElement>(null);
+  const allPerfRef = useRef<HTMLDivElement>(null);
 
   // Top 3 Position Holders State
   const [topPosSection, setTopPosSection] = useState<Section | 'all'>('all');
@@ -71,6 +72,27 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
     }[]
   >([]);
   const [topPosLoading, setTopPosLoading] = useState(false);
+
+  // All Students All-Exams Performance State
+  const [allPerfSection, setAllPerfSection] = useState<Section | 'all'>('all');
+  const [allPerfClass, setAllPerfClass] = useState<string>('all');
+  const [allPerfGroups, setAllPerfGroups] = useState<
+    {
+      section: string;
+      className: string;
+      students: {
+        studentId: string;
+        regNo: string;
+        name: string;
+        fatherName: string;
+        quarterly: number | null;
+        halfYearly: number | null;
+        annual: number | null;
+        grandTotal: number;
+      }[];
+    }[]
+  >([]);
+  const [allPerfLoading, setAllPerfLoading] = useState(false);
 
   const normalizeStudentSubjects = (subjects?: Record<string, any>) => {
     if (!subjects) return {};
@@ -697,6 +719,304 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
     }
   };
 
+  const fetchAllPerformance = async (
+    yearToLoad: string = selectedYear,
+    sectionFilter: Section | 'all' = allPerfSection,
+    classFilter: string = allPerfClass
+  ) => {
+    setAllPerfLoading(true);
+    try {
+      const [resultsSnap, studentsSnap] = await Promise.all([
+        getDocs(query(collection(db, 'results'), where('year', '==', yearToLoad))),
+        getDocs(collection(db, 'students')),
+      ]);
+
+      const studentsMap: Record<string, Student> = {};
+      studentsSnap.forEach((d) => {
+        studentsMap[d.id] = { id: d.id, ...d.data() } as Student;
+      });
+
+      const perStudent: Record<
+        string,
+        {
+          student: Student;
+          className: string;
+          quarterly: number | null;
+          halfYearly: number | null;
+          annual: number | null;
+        }
+      > = {};
+
+      resultsSnap.forEach((d) => {
+        const res = d.data();
+        const stu = studentsMap[res.studentId];
+        if (!stu) return;
+
+        if (!perStudent[stu.id]) {
+          perStudent[stu.id] = {
+            student: stu,
+            className: res.class || stu.currentClass || '',
+            quarterly: null,
+            halfYearly: null,
+            annual: null,
+          };
+        }
+
+        const entry = perStudent[stu.id];
+        const marksVal = Number(res.totalMarks) || 0;
+        if (res.examType === ExamType.QUARTERLY) {
+          entry.quarterly = marksVal;
+          if (!entry.className && res.class) entry.className = res.class;
+        } else if (res.examType === ExamType.HALF_YEARLY) {
+          entry.halfYearly = marksVal;
+          if (res.class) entry.className = res.class;
+        } else if (res.examType === ExamType.ANNUAL) {
+          entry.annual = marksVal;
+          if (res.class) entry.className = res.class;
+        }
+      });
+
+      // For the current academic year, also include active students without any exam result yet
+      if (yearToLoad === currentYear.toString()) {
+        Object.values(studentsMap).forEach((stu) => {
+          if (stu.status !== 'active') return;
+          if (!perStudent[stu.id]) {
+            perStudent[stu.id] = {
+              student: stu,
+              className: stu.currentClass || '',
+              quarterly: null,
+              halfYearly: null,
+              annual: null,
+            };
+          }
+        });
+      }
+
+      const grouped: Record<
+        string,
+        {
+          section: string;
+          className: string;
+          students: {
+            studentId: string;
+            regNo: string;
+            name: string;
+            fatherName: string;
+            quarterly: number | null;
+            halfYearly: number | null;
+            annual: number | null;
+            grandTotal: number;
+          }[];
+        }
+      > = {};
+
+      Object.values(perStudent).forEach((entry) => {
+        const { student: stu, className, quarterly, halfYearly, annual } = entry;
+        if (!className) return;
+        if (sectionFilter !== 'all' && stu.section !== sectionFilter) return;
+        if (classFilter !== 'all' && className !== classFilter) return;
+
+        const grandTotal = (quarterly ?? 0) + (halfYearly ?? 0) + (annual ?? 0);
+        const key = `${stu.section}__${className}`;
+        if (!grouped[key]) {
+          grouped[key] = {
+            section: stu.section,
+            className,
+            students: [],
+          };
+        }
+        grouped[key].students.push({
+          studentId: stu.id,
+          regNo: stu.regNo || '',
+          name: stu.name || '',
+          fatherName: stu.fatherName || '-',
+          quarterly,
+          halfYearly,
+          annual,
+          grandTotal,
+        });
+      });
+
+      const sectionOrder = Object.values(Section);
+      const sortedGroups = Object.values(grouped)
+        .map((group) => {
+          group.students.sort((a, b) => {
+            if (b.grandTotal !== a.grandTotal) return b.grandTotal - a.grandTotal;
+            if ((b.annual ?? 0) !== (a.annual ?? 0)) return (b.annual ?? 0) - (a.annual ?? 0);
+            return a.regNo.localeCompare(b.regNo, undefined, { numeric: true });
+          });
+          return group;
+        })
+        .filter((g) => g.students.length > 0)
+        .sort((a, b) => {
+          const secDiff =
+            sectionOrder.indexOf(a.section as Section) -
+            sectionOrder.indexOf(b.section as Section);
+          if (secDiff !== 0) return secDiff;
+          const classesA = CLASS_DATA[a.section as Section] || [];
+          const idxA = classesA.findIndex((c) => c.name === a.className);
+          const idxB = classesA.findIndex((c) => c.name === b.className);
+          if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+          return a.className.localeCompare(b.className, 'ur');
+        });
+
+      setAllPerfGroups(sortedGroups);
+    } catch (e: any) {
+      console.error(e);
+      if (e.code === 'unavailable') {
+        setConnectionError(true);
+        alert('کلاؤڈ فائر اسٹور سے رابطہ نہیں ہو سکا۔ براہ کرم اپنا انٹرنیٹ چیک کریں۔');
+      } else {
+        handleFirestoreError(e, OperationType.LIST, 'results');
+      }
+    } finally {
+      setAllPerfLoading(false);
+    }
+  };
+
+  const downloadAllPerformanceExcel = () => {
+    if (allPerfGroups.length === 0) return;
+    const aoa: any[][] = [
+      ['جامعہ تعلیم القرآن ناگمان ضلع پشاور'],
+      [`مجموعی امتحانی کارکردگی (سہ ماہی + شش ماہی + سالانہ) - ${selectedYear}ء`],
+      [],
+      ['سیکشن', 'درجہ', 'نمبر شمار', 'نام طالب علم', 'والد کا نام', 'سہ ماہی', 'شش ماہی', 'سالانہ', 'مجموعہ نمبرات'],
+    ];
+
+    allPerfGroups.forEach((group) => {
+      group.students.forEach((s, idx) => {
+        aoa.push([
+          group.section,
+          group.className,
+          idx + 1,
+          s.name,
+          s.fatherName,
+          s.quarterly ?? '-',
+          s.halfYearly ?? '-',
+          s.annual ?? '-',
+          s.grandTotal,
+        ]);
+      });
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 8 } },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'All Exams Performance');
+    XLSX.writeFile(wb, `All_Exams_Performance_${selectedYear}.xlsx`);
+  };
+
+  const downloadAllPerformancePDF = async () => {
+    if (!allPerfRef.current || allPerfGroups.length === 0) return;
+    setDownloadingPDF(true);
+    try {
+      await document.fonts.ready;
+      const pdf = new jsPDF('p', 'mm', 'a4');
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const margin = 8;
+      const maxContentWidth = pdfWidth - margin * 2;
+      const maxContentHeight = pageHeight - margin * 2;
+
+      const captureElement = async (selector: string) => {
+        const el = allPerfRef.current?.querySelector(selector) as HTMLElement | null;
+        if (!el) return null;
+        return html2canvas(el, {
+          scale: 2.0,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          logging: false,
+          imageTimeout: 0,
+          onclone: (clonedDoc) => {
+            const target = clonedDoc.querySelector(selector) as HTMLElement | null;
+            if (target) {
+              target.style.width = '780px';
+              target.style.minWidth = '780px';
+              target.style.maxWidth = '780px';
+              target.style.boxShadow = 'none';
+            }
+            const scrollWrappers = clonedDoc.querySelectorAll(`${selector} .overflow-x-auto`);
+            scrollWrappers.forEach((w) => {
+              (w as HTMLElement).style.overflow = 'visible';
+            });
+            sanitizeHtml2Canvas(clonedDoc);
+          },
+        });
+      };
+
+      let cursorY = margin;
+
+      // Capture and place main header on first page
+      const headerCanvas = await captureElement('[data-all-perf-header]');
+      if (headerCanvas) {
+        const headerHeight = (headerCanvas.height * maxContentWidth) / headerCanvas.width;
+        pdf.addImage(headerCanvas.toDataURL('image/png'), 'PNG', margin, cursorY, maxContentWidth, headerHeight, undefined, 'FAST');
+        cursorY += headerHeight + 5;
+      }
+
+      // Place each class card cleanly without splitting small/medium classes across pages
+      for (let i = 0; i < allPerfGroups.length; i++) {
+        const cardCanvas = await captureElement(`[data-all-perf-card="${i}"]`);
+        if (!cardCanvas) continue;
+
+        let drawWidth = maxContentWidth;
+        let drawHeight = (cardCanvas.height * drawWidth) / cardCanvas.width;
+
+        if (drawHeight <= maxContentHeight) {
+          if (cursorY + drawHeight > pageHeight - margin && cursorY > margin) {
+            pdf.addPage();
+            cursorY = margin;
+          }
+          pdf.addImage(cardCanvas.toDataURL('image/png'), 'PNG', margin, cursorY, drawWidth, drawHeight, undefined, 'FAST');
+          cursorY += drawHeight + 5;
+        } else {
+          // Very tall class table: start on a fresh page and slice cleanly across pages
+          if (cursorY > margin) {
+            pdf.addPage();
+            cursorY = margin;
+          }
+          const sliceHeightPx = Math.floor((maxContentHeight * cardCanvas.width) / maxContentWidth);
+          let yPx = 0;
+          while (yPx < cardCanvas.height) {
+            const currentSlicePx = Math.min(sliceHeightPx, cardCanvas.height - yPx);
+            const sliceCanvas = document.createElement('canvas');
+            sliceCanvas.width = cardCanvas.width;
+            sliceCanvas.height = currentSlicePx;
+            const ctx = sliceCanvas.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+              ctx.drawImage(
+                cardCanvas,
+                0, yPx, cardCanvas.width, currentSlicePx,
+                0, 0, cardCanvas.width, currentSlicePx
+              );
+              const sliceDrawHeight = (currentSlicePx * maxContentWidth) / cardCanvas.width;
+              pdf.addImage(sliceCanvas.toDataURL('image/png'), 'PNG', margin, cursorY, maxContentWidth, sliceDrawHeight, undefined, 'FAST');
+            }
+            yPx += currentSlicePx;
+            if (yPx < cardCanvas.height) {
+              pdf.addPage();
+              cursorY = margin;
+            } else {
+              cursorY += (currentSlicePx * maxContentWidth) / cardCanvas.width + 5;
+            }
+          }
+        }
+      }
+
+      pdf.save(`All_Exams_Performance_${selectedYear}.pdf`);
+    } catch (e) {
+      console.error(e);
+      alert('پی ڈی ایف ڈاؤن لوڈ کرنے میں غلطی ہوئی۔');
+    } finally {
+      setDownloadingPDF(false);
+    }
+  };
+
   const fetchRcStudents = async () => {
     if (!rcSection || !rcClass) return;
     setLoading(true);
@@ -1095,6 +1415,21 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
           >
             <Trophy className="w-5 h-5" />
             <span>ٹاپ تھری پوزیشن ہولڈرز</span>
+          </button>
+          <button
+            onClick={() => {
+              setActiveTab('all-performance');
+              fetchAllPerformance(selectedYear, allPerfSection, allPerfClass);
+            }}
+            className={cn(
+              "px-6 py-3.5 rounded-2xl font-black text-base transition-all flex items-center gap-2.5 shadow-lg whitespace-nowrap cursor-pointer border",
+              activeTab === 'all-performance'
+                ? "bg-teal-600 text-white border-teal-500 shadow-teal-600/25 scale-105"
+                : "bg-teal-700 hover:bg-teal-600 text-white border-teal-600/50"
+            )}
+          >
+            <ClipboardList className="w-5 h-5" />
+            <span>مجموعی امتحانی کارکردگی</span>
           </button>
         </div>
       </div>
@@ -1921,7 +2256,7 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
             </motion.div>
           )}
         </div>
-      ) : (
+      ) : activeTab === 'top-positions' ? (
         <div className="space-y-8">
           {/* Filter Card */}
           <div className="bg-white p-8 rounded-[2.5rem] shadow-premium border border-gray-100 grid grid-cols-1 md:grid-cols-4 gap-6 items-end">
@@ -2138,6 +2473,214 @@ export default function Results({ isReadOnly = false }: { isReadOnly?: boolean }
                                 </tr>
                               );
                             })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-8">
+          {/* Filter Card */}
+          <div className="bg-white p-8 rounded-[2.5rem] shadow-premium border border-gray-100 grid grid-cols-1 md:grid-cols-4 gap-6 items-end">
+            <div className="space-y-3 text-right">
+              <label className="text-sm font-black text-emerald-900 pr-2">سیکشن منتخب کریں</label>
+              <select
+                value={allPerfSection}
+                onChange={(e) => {
+                  const nextSec = e.target.value as Section | 'all';
+                  setAllPerfSection(nextSec);
+                  setAllPerfClass('all');
+                  fetchAllPerformance(selectedYear, nextSec, 'all');
+                }}
+                className="w-full px-5 py-4 bg-gray-50 border-2 border-gray-100 rounded-2xl focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 outline-none transition-all font-bold text-lg"
+              >
+                <option value="all">تمام سیکشنز</option>
+                {Object.values(Section).map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-3 text-right">
+              <label className="text-sm font-black text-emerald-900 pr-2">درجہ منتخب کریں</label>
+              <select
+                value={allPerfClass}
+                onChange={(e) => {
+                  const nextCls = e.target.value;
+                  setAllPerfClass(nextCls);
+                  fetchAllPerformance(selectedYear, allPerfSection, nextCls);
+                }}
+                className="w-full px-5 py-4 bg-gray-50 border-2 border-gray-100 rounded-2xl focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 outline-none transition-all font-bold text-lg"
+              >
+                <option value="all">تمام درجات (درجہ وار)</option>
+                {(allPerfSection === 'all'
+                  ? Array.from(new Set(Object.values(CLASS_DATA).flatMap((list) => list.map((c) => c.name))))
+                  : CLASS_DATA[allPerfSection as Section]?.map((c) => c.name) || []
+                ).map((clsName) => (
+                  <option key={clsName} value={clsName}>{clsName}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-3 text-right">
+              <label className="text-sm font-black text-emerald-900 pr-2">تعلیمی سال</label>
+              <select
+                value={selectedYear}
+                onChange={(e) => {
+                  const nextYear = e.target.value;
+                  setSelectedYear(nextYear);
+                  fetchAllPerformance(nextYear, allPerfSection, allPerfClass);
+                }}
+                className="w-full px-5 py-4 bg-gray-50 border-2 border-gray-100 rounded-2xl focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 outline-none transition-all font-bold text-lg"
+              >
+                {academicYears.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              onClick={() => fetchAllPerformance(selectedYear, allPerfSection, allPerfClass)}
+              disabled={allPerfLoading}
+              className="bg-teal-700 h-[62px] rounded-2xl text-white font-black text-lg hover:bg-teal-600 transition-all flex items-center justify-center gap-3 shadow-lg shadow-teal-900/10 disabled:opacity-50"
+            >
+              {allPerfLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <ClipboardList className="w-5 h-5" />}
+              <span>کارکردگی دیکھیں</span>
+            </button>
+          </div>
+
+          {allPerfLoading ? (
+            <div className="bg-white rounded-3xl p-16 text-center shadow-sm border border-gray-100 flex flex-col items-center justify-center gap-4">
+              <Loader2 className="w-10 h-10 animate-spin text-teal-600" />
+              <p className="text-gray-600 font-bold text-lg">تمام طلبہ کے امتحانی نمبرات جمع ہو رہے ہیں...</p>
+            </div>
+          ) : allPerfGroups.length === 0 ? (
+            <div className="bg-white rounded-3xl p-16 text-center shadow-sm border border-gray-100 space-y-3">
+              <ClipboardList className="w-12 h-12 text-gray-300 mx-auto" />
+              <p className="text-gray-500 font-bold text-lg">
+                منتخب کردہ سال ({selectedYear}ء) اور فلٹرز کے لیے کوئی ریکارڈ نہیں ملا۔
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Action Buttons Bar */}
+              <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-wrap items-center justify-between gap-4 no-print">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-teal-100 text-teal-700 flex items-center justify-center">
+                    <ClipboardList className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-black text-gray-900">
+                      مجموعی امتحانی کارکردگی — تمام طلبہ ({selectedYear}ء)
+                    </h2>
+                    <p className="text-sm text-gray-500 font-bold">
+                      ہر طالب علم کے سہ ماہی، شش ماہی اور سالانہ امتحانات کے حاصل کردہ نمبرات اور مجموعہ
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={downloadAllPerformanceExcel}
+                    className="flex items-center gap-2 bg-emerald-50 text-emerald-700 px-5 py-2.5 rounded-xl font-bold border border-emerald-200 hover:bg-emerald-100 transition-all"
+                  >
+                    <FileSpreadsheet className="w-5 h-5" />
+                    <span>ایکسل ڈاؤن لوڈ</span>
+                  </button>
+                  <button
+                    onClick={downloadAllPerformancePDF}
+                    disabled={downloadingPDF}
+                    className="flex items-center gap-2 bg-red-600 text-white px-5 py-2.5 rounded-xl font-bold hover:bg-red-700 shadow-md disabled:opacity-50 transition-all"
+                  >
+                    {downloadingPDF ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
+                    <span>پی ڈی ایف ڈاؤن لوڈ</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Printable / Exportable All Students Performance Container */}
+              <div
+                ref={allPerfRef}
+                className="bg-white p-8 rounded-3xl shadow-sm border border-gray-100 space-y-8"
+              >
+                <div
+                  data-all-perf-header="true"
+                  className="text-center border-b-2 border-emerald-900/20 pb-5 space-y-2 bg-white"
+                >
+                  <div className="flex items-center justify-center gap-3">
+                    <img src={logo} alt="Logo" className="w-12 h-12 object-contain" />
+                    <h2 className="text-3xl font-black text-emerald-950 font-nastaleeq">
+                      جامعہ تعلیم القرآن ناگمان ضلع پشاور
+                    </h2>
+                  </div>
+                  <p className="text-xl font-bold text-emerald-800">
+                    مجموعی امتحانی کارکردگی — تمام طلبہ (سہ ماہی + شش ماہی + سالانہ — {selectedYear}ء)
+                  </p>
+                </div>
+
+                <div className="space-y-8">
+                  {allPerfGroups.map((group, groupIdx) => (
+                    <div
+                      key={`${group.section}-${group.className}`}
+                      data-all-perf-card={groupIdx}
+                      className="border-2 border-emerald-900/15 rounded-2xl overflow-hidden bg-white"
+                    >
+                      <div className="bg-emerald-900 text-white px-6 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-lg font-black flex items-center gap-2">
+                          <GraduationCap className="w-5 h-5 text-amber-300" />
+                          <span>{group.className}</span>
+                          <span className="text-xs font-bold text-emerald-200 bg-white/10 px-2.5 py-0.5 rounded-lg mr-2">
+                            کل طلبہ: {group.students.length}
+                          </span>
+                        </h3>
+                        <span className="text-sm font-bold text-emerald-100 bg-white/10 px-3 py-1 rounded-lg">
+                          {group.section}
+                        </span>
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-right border-collapse">
+                          <thead>
+                            <tr className="bg-emerald-50 text-emerald-950 text-sm border-b border-emerald-100">
+                              <th className="py-3 px-4 font-black text-center w-20">شمار</th>
+                              <th className="py-3 px-4 font-black">طالب علم کا نام</th>
+                              <th className="py-3 px-4 font-black">والد کا نام</th>
+                              <th className="py-3 px-4 font-black text-center w-28">سہ ماہی</th>
+                              <th className="py-3 px-4 font-black text-center w-28">شش ماہی</th>
+                              <th className="py-3 px-4 font-black text-center w-28">سالانہ</th>
+                              <th className="py-3 px-4 font-black text-center w-32 bg-amber-50 text-amber-950">مجموعہ نمبرات</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100">
+                            {group.students.map((stu, sIdx) => (
+                              <tr key={stu.studentId} className="hover:bg-emerald-50/30 transition-colors">
+                                <td className="py-3 px-4 text-center font-mono font-bold text-gray-500 text-sm">
+                                  {sIdx + 1}
+                                </td>
+                                <td className="py-3 px-4 font-black text-gray-900 text-lg">
+                                  {stu.name}
+                                </td>
+                                <td className="py-3 px-4 font-bold text-gray-700 text-base">
+                                  {stu.fatherName}
+                                </td>
+                                <td className="py-3 px-4 text-center font-bold text-gray-700 font-mono text-base">
+                                  {stu.quarterly !== null ? stu.quarterly : '-'}
+                                </td>
+                                <td className="py-3 px-4 text-center font-bold text-gray-700 font-mono text-base">
+                                  {stu.halfYearly !== null ? stu.halfYearly : '-'}
+                                </td>
+                                <td className="py-3 px-4 text-center font-bold text-gray-700 font-mono text-base">
+                                  {stu.annual !== null ? stu.annual : '-'}
+                                </td>
+                                <td className="py-3 px-4 text-center font-black text-xl text-emerald-800 bg-amber-50/50 font-mono">
+                                  {stu.grandTotal}
+                                </td>
+                              </tr>
+                            ))}
                           </tbody>
                         </table>
                       </div>
